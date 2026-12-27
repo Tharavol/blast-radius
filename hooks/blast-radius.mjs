@@ -243,7 +243,7 @@ function joinDir(dir, arg) {
 const RUNNERS = new Set(["bash", "sh", "zsh", "dash", "ksh", "eval", "source", "ssh", "su", "wsl", "cmd", "pwsh", "powershell"]);
 
 /** The first risky command in a Bash command line, or null. */
-function classify(command) {
+export function classify(command) {
   const { items } = readShell(command.replace(/\r\n/g, "\n"));
   const runsText = items.some(({ words }) => words?.some((w, i) =>
     RUNNERS.has(w.replace(/^.*[\\/]/, "").replace(/\.exe$/i, "")) || (i === 0 && (w === "." || w.startsWith("$")))));
@@ -551,19 +551,19 @@ function classifyWords(words, dir, pushed) {
     // A word with a space in it was quoted text, such as a message or a title.
     const joined = words.filter((w) => !/\s/.test(w)).join(" ");
     if (/\balembic\s+upgrade\b/.test(joined)) {
-      return { kind: "migrate", tool: "alembic", label: "alembic upgrade", dir };
+      return { kind: "migrate", label: "alembic upgrade", dir };
     }
     if (/\bdb:migrate(?!:status\b)/.test(joined)) {
-      return { kind: "migrate", tool: "rails", label: "db:migrate", dir };
+      return { kind: "migrate", label: "db:migrate", dir };
     }
     if (/\bprisma\s+migrate\b/.test(joined)) {
-      return { kind: "migrate", tool: "prisma", label: "prisma migrate", dir };
+      return { kind: "migrate", label: "prisma migrate", dir };
     }
     if (/\bmanage\.py\s+migrate\b/.test(joined)) {
-      return { kind: "migrate", tool: "django", label: "manage.py migrate", dir };
+      return { kind: "migrate", label: "manage.py migrate", dir };
     }
     if (args.includes("migrate")) {
-      return { kind: "migrate", tool: "unknown", label: "migrate", dir };
+      return { kind: "migrate", label: "migrate", dir };
     }
   }
   return null;
@@ -600,7 +600,7 @@ function unknownWords(risk) {
 }
 
 /** { summary, lines, note } for the pane. Never throws: a failed read is said, not hidden. */
-async function measure($, risk, cwd) {
+export async function measure($, risk, cwd) {
   try {
     if (risk.kind === "unread") {
       return { summary: `${risk.label} (could not read it)`, lines: [], note: `It names a command that can delete or discard work, but it could not be parsed: ${risk.why}` };
@@ -616,7 +616,7 @@ async function measure($, risk, cwd) {
       return await measureRm($, risk, cwd);
     }
     if (risk.kind === "migrate") {
-      return await measureMigrations($, risk, cwd);
+      return describeMigrations(risk);
     }
     return await measureGit($, risk, cwd);
   } catch (error) {
@@ -833,33 +833,15 @@ async function resolveCommit(git, name) {
   return run.exitCode === 0 && /^[0-9a-f]{40,64}$/.test(hash) ? hash : null;
 }
 
-const MIGRATION_LISTERS = {
-  django: { argv: ["python3", "manage.py", "showmigrations", "--plan"], pending: (l) => l.startsWith("[ ]"), strip: (l) => l.slice(4) },
-  alembic: { argv: ["alembic", "history", "-r", "current:head"], pending: (l) => l.includes("->"), strip: (l) => l },
-  rails: { argv: ["bin/rails", "db:migrate:status"], pending: (l) => /^\s*down\b/.test(l), strip: (l) => l.trim() },
-  prisma: { argv: ["npx", "--no-install", "prisma", "migrate", "status"], pending: (l) => /^\s{2}\S/.test(l), strip: (l) => l.trim() },
-};
-
-async function measureMigrations($, risk, cwd) {
-  const lister = MIGRATION_LISTERS[risk.tool];
-  if (lister === undefined) {
-    return { summary: "run migrations", lines: [], note: "I can't list the pending migrations for this tool, so the list is not shown." };
-  }
-  let run;
-  try {
-    run = await $.process.run(lister.argv, { cwd, timeoutMs: 20000 });
-  } catch (error) {
-    run = { exitCode: -1, stdout: "", stderr: String(error?.message ?? error) };
-  }
-  if (run.exitCode !== 0) {
-    return { summary: `run ${risk.label}`, lines: [], note: `Couldn't list pending migrations (${lister.argv.join(" ")} failed).` };
-  }
-  const pending = run.stdout.split("\n").filter(lister.pending).map(lister.strip);
+/**
+ * Migrations are held but not measured: listing the pending ones means running the
+ * project's own code, which must not happen before the user has answered.
+ */
+function describeMigrations(risk) {
   return {
-    summary: pending.length === 0 ? `run ${risk.label}: nothing pending` : `apply ${pending.length} pending ${pending.length === 1 ? "migration" : "migrations"}`,
-    lines: pending.slice(0, LIST_MAX),
-    more: Math.max(0, pending.length - LIST_MAX),
-    note: `From ${lister.argv.join(" ")}.`,
+    summary: risk.label === "migrate" ? "run migrations" : `run migrations (${risk.label})`,
+    lines: [],
+    note: "The pending migrations aren't listed, because listing them would run your project's code before you choose.",
   };
 }
 

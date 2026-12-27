@@ -12,6 +12,7 @@ The first commit is the original at commit `569c528`; later commits are the chan
 - Holds risky PowerShell commands as well as Bash ones.
 - Doesn't hold a command only because quoted text or a heredoc mentions a risky one.
 - Force pushes: every refspec is measured, and a crafted refspec can no longer make the pane say "drops no commits" ([upstream issue #27](https://github.com/anthropics/claude-code-playground/issues/27)). Deletions, `--all` and `--mirror` are reported as such.
+- Migrations: the project's own status command no longer runs before you choose Proceed or Cancel (also from issue #27). The original ran it to list the pending migrations.
 
 ## What this shows
 
@@ -25,8 +26,7 @@ When Claude calls Bash or PowerShell with one of the commands below, Blast Radiu
 | `git checkout -- .`, `git restore .` | The files with unstaged changes. |
 | `git clean` | The untracked paths it would remove, from `git clean -n` with the same flags. |
 | `git push --force` (also `-f`, `--force-with-lease`, `+ref`) | The commits on the remote branch that your HEAD doesn't have, which the push would drop. |
-| `manage.py migrate`, `db:migrate`, `alembic upgrade`, `prisma migrate` | The pending migrations, from the tool's own status command. |
-| any other `migrate` | A note that it can't list the pending migrations for that tool. |
+| `manage.py migrate`, `db:migrate`, `alembic upgrade`, `prisma migrate`, any other `migrate` | That migrations would run. The pending ones aren't listed, because that would run your project's code before you choose. |
 
 The `git` and database rows apply in both shells. If a path is a variable, or comes from a pipeline, the pane says it can't determine what would change instead of guessing.
 
@@ -86,7 +86,7 @@ This section is from the original README, with notes on the Windows changes adde
 **Requirements:**
 
 - Claude Code 2.1.287 or later, where mods load by default. The mod was built and tested on 2.1.280, and `claude plugin validate` passes on 2.1.285.
-- `bash`, `git`, `find` and `du` on your `PATH`. On Windows, Git for Windows with `git` on the `PATH`; the rest are found from there. For PowerShell commands, `pwsh` or Windows PowerShell. For migrations, the project's own tool (for example `python3 manage.py showmigrations`).
+- `bash`, `git`, `find` and `du` on your `PATH`. On Windows, Git for Windows with `git` on the `PATH`; the rest are found from there. For PowerShell commands, `pwsh` or Windows PowerShell.
 - For the side pane, a terminal about 144 columns wide or more. Narrower terminals get the band above the prompt.
 
 No environment variables or configuration.
@@ -133,7 +133,7 @@ No environment variables or configuration.
 - It only watches the Bash and PowerShell tools. File edits and other tools aren't held.
 - The `rm` count is approximate: a path matched twice is counted twice, and a file name with a line break is not counted. The list shows the first 10 files. Counts come from `find` and sizes from `du -k`, so a size is the space on disk, to the nearest kilobyte. A very large tree can take a few seconds to measure.
 - The force-push list uses your last fetch of the remote branch. Without one, it can't list the dropped commits, and it says so. When the push names no remote, it assumes `origin`.
-- To list pending migrations, it runs the tool's own status command (for example `python3 manage.py showmigrations`), which loads your project's code before you choose Proceed or Cancel. If that fails, the pane says it couldn't list them.
+- It holds migrations but doesn't list the pending ones. To see them, press Cancel and run the tool's own status command (for example `python3 manage.py showmigrations`).
 - A few harmless commands are held too, such as a commit whose message contains `; rm -rf` when `bash` is also run on that line.
 - It checks one command at a time. It holds a call, but it doesn't sandbox it: after you press Proceed, the command runs as written.
 - This is a safety net, not a permission system. Use [permission rules](https://code.claude.com/docs/en/settings) for a hard block.

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { expect, test } from 'claude-code/testing'
 
-import { measurePush } from './blast-radius.mjs'
+import { classify, measure, measurePush } from './blast-radius.mjs'
 
 const REMOTE = 'a'.repeat(40)
 const LOCAL = 'b'.repeat(40)
@@ -62,5 +62,17 @@ test('deletions and wide pushes are never called harmless', async () => {
     const { report } = await push(...args)
     expect(report.summary).not.toMatch(/drops no commits/)
     expect(report.note.length > 0).toBe(true)
+  }
+})
+
+test('migrations are held without running anything', async () => {
+  for (const command of ['python3 manage.py migrate', 'bin/rails db:migrate', 'alembic upgrade head', 'npx prisma migrate deploy', 'php artisan migrate', 'cd app && npm run migrate']) {
+    const risk = classify(command)
+    expect(risk?.kind).toBe('migrate')
+    const { calls, $ } = fakeGit()
+    const report = await measure($, risk, '/repo')
+    expect(calls).toEqual([])
+    expect(report.summary).toMatch(/^run migrations/)
+    expect(report.note).toMatch(/aren't listed/)
   }
 })
