@@ -1,6 +1,17 @@
 # Blast Radius
 
-A Claude Code mod that holds a risky shell command and shows you what it would change before it runs. We're sharing it as a small, complete example of a mod that pauses a tool call and asks you to decide.
+A Claude Code mod that holds a risky shell command and shows you what it would change before it runs.
+
+> **Unofficial modified version.** The original is an example mod by Anthropic, from [anthropics/claude-code-playground](https://github.com/anthropics/claude-code-playground/tree/569c5283d9a0a7ee7938df85bb32e4f48cbb8c86/claude-code/mods/blast-radius). This repository is not affiliated with or endorsed by Anthropic.
+
+## Changes from the original
+
+The first commit is the original at commit `569c528`; later commits are the changes.
+
+- Works on Windows, using `bash` and `sleep` from Git for Windows.
+- Holds risky PowerShell commands as well as Bash ones.
+- Doesn't hold a command only because quoted text or a heredoc mentions a risky one.
+- Force pushes: every refspec is measured, and a crafted refspec can no longer make the pane say "drops no commits" ([upstream issue #27](https://github.com/anthropics/claude-code-playground/issues/27)). Deletions, `--all` and `--mirror` are reported as such.
 
 ## What this shows
 
@@ -47,6 +58,8 @@ The second try, after Proceed:
 
 ## How it was built
 
+This section is from the original README, with notes on the Windows changes added at the end.
+
 - **Model:** built with Claude in Claude Code. The test runs and screenshots used Claude Sonnet 5. The mod itself doesn't call a model.
 - **Prompt(s):** the mod started as one of ten ideas Claude wrote for mods. This is the idea as written:
 
@@ -80,35 +93,27 @@ No environment variables or configuration.
 
 **Steps:**
 
-1. Clone this repository and go to this folder's parent:
+1. Install it:
 
    ```bash
-   git clone https://github.com/anthropics/claude-code-playground.git
-   cd claude-code-playground/claude-code/mods
+   claude plugin marketplace add Tharavol/blast-radius
+   claude plugin install blast-radius@tharavol-blast-radius
    ```
 
-2. Check the plugin:
+   If the original is installed, uninstall it first, so a command isn't held twice:
 
    ```bash
-   claude plugin validate ./blast-radius
+   claude plugin uninstall blast-radius@claude-code-playground-mods
    ```
 
-3. Try it for one session:
+2. Or try a clone for one session:
 
    ```bash
+   git clone https://github.com/Tharavol/blast-radius.git
    claude --plugin-dir ./blast-radius
    ```
 
-   Or install it, with the other mods here, from the local marketplace in this folder (see the [mods README](../README.md)):
-
-   ```bash
-   claude plugin marketplace add ./
-   claude plugin install blast-radius@claude-code-playground-mods --scope user
-   ```
-
-   Remove it with `claude plugin uninstall blast-radius@claude-code-playground-mods --scope user`.
-
-4. Ask Claude to run something risky in a throwaway repo, for example "delete the build folder with rm -rf build".
+3. Ask Claude to run something risky in a throwaway repo, for example "delete the build folder with rm -rf build".
 
 **Using the pane:**
 
@@ -122,7 +127,7 @@ No environment variables or configuration.
 - It reads the command text. It doesn't parse shell fully: aliases, `trap` commands, `xargs rm`, `find -delete`, scripts that call `rm` (including one written earlier on the same line), and wrappers such as `timeout 5 rm`, `doas rm`, `time -p rm` or `env -i rm` aren't caught.
 - Only the first risky part of a command line is measured, and the pane shows the command on one line, cut off if it's long. Proceed runs the whole line as written.
 - It follows `cd`, `pushd`, `popd` and `git -C` on the same line. `cd -`, and a folder that doesn't exist, can't be measured; the pane says so and still holds the command. Otherwise it starts from the session's working folder.
-- In a narrow terminal the report is drawn in the band above the prompt, which only one mod can use at a time. If another mod that draws there (such as Replay Theater or Token Weather in this folder) takes the band, the Proceed and Cancel buttons may not show, and the command is refused after 10 minutes. Use a wider terminal, or turn the other mod off, when you rely on Blast Radius.
+- In a narrow terminal the report is drawn in the band above the prompt, which only one mod can use at a time. If another mod that draws there (such as Replay Theater or Token Weather from claude-code-playground) takes the band, the Proceed and Cancel buttons may not show, and the command is refused after 10 minutes. Use a wider terminal, or turn the other mod off, when you rely on Blast Radius.
 - One command is held at a time. A second risky call, from a subagent for example, waits until the first is answered.
 - In PowerShell, `cmd /c`, a nested `powershell -Command`, .NET calls such as `[IO.Directory]::Delete()`, and `Clear-Content` aren't caught. Checking a command that names a watched word starts PowerShell, which adds a fraction of a second.
 - It only watches the Bash and PowerShell tools. File edits and other tools aren't held.
@@ -145,6 +150,13 @@ The mod has no packages to install. It calls tools that are already on the machi
 
 Git is a trademark of Software Freedom Conservancy. Python is a registered trademark of the Python Software Foundation. npm is a trademark of npm, Inc. Django is a registered trademark of the Django Software Foundation. Rails and Ruby on Rails are trademarks of David Heinemeier Hansson. Prisma is a trademark of Prisma Data, Inc. Alembic is an open-source project of the SQLAlchemy authors. Use of these names here is descriptive and implies no endorsement.
 
----
+## Develop
 
-Shared as-is as part of claude-code-playground. Not an official Anthropic product; no support or maintenance is implied. See the root README and LICENSE.
+```bash
+claude plugin validate .
+claude plugin test .
+```
+
+## License
+
+Apache-2.0. See [LICENSE](LICENSE). Original work copyright 2026 Anthropic PBC; modifications by Tharavol. Provided as-is, with no support or maintenance implied.

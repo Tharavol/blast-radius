@@ -1,13 +1,16 @@
 {
   "name": "blast-radius",
-  "version": "0.1.0",
-  "description": "Holds risky shell commands (rm -rf, git reset --hard, git clean, force push, migrations) and shows what they would change, with Proceed and Cancel buttons.",
+  "version": "0.2.0",
+  "description": "Holds risky shell commands (rm -rf, git reset --hard, git clean, force push, migrations) and shows what they would change, with Proceed and Cancel buttons. Unofficial modified version of the Anthropic example mod, with Windows and PowerShell support.",
   "author": {
-    "name": "Claude Code DevRel"
+    "name": "Tharavol"
   },
   "keywords": [
     "mods",
     "safety",
     "git"
-  ]
+  ],
+  "homepage": "https://github.com/Tharavol/blast-radius",
+  "repository": "https://github.com/Tharavol/blast-radius",
+  "license": "Apache-2.0"
 }

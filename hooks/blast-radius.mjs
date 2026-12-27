@@ -1,7 +1,7 @@
 // Copyright 2026 Anthropic PBC
 // SPDX-License-Identifier: Apache-2.0
-// Modified by Tharavol, 2026: Windows and PowerShell support, and fewer false
-// alarms on quoted text. See README.md.
+// Modified by Tharavol, 2026: Windows and PowerShell support, fewer false
+// alarms on quoted text, and stricter force-push reports. See README.md.
 //
 // Blast Radius: holds a risky Bash or PowerShell command and shows what it would
 // change.
@@ -727,37 +727,110 @@ async function measureGit($, risk, cwd) {
   };
 }
 
-async function measurePush($, risk, cwd) {
-  const positional = risk.args.filter((a) => !a.startsWith("-"));
+// `git push` options whose value is the next word.
+const PUSH_VALUE_OPTIONS = new Set(["-o", "--push-option", "--receive-pack", "--exec", "--repo"]);
+
+// `git push` options that change which refs are pushed, or delete some.
+const PUSH_WIDE = /^(?:--all|--branches|--mirror|--prune|--delete|-[a-zA-Z]*d[a-zA-Z]*)$/;
+
+/**
+ * What a force push would drop. It never reports "drops no commits" unless every
+ * ref in the command was measured: a refspec is untrusted text, so it is resolved
+ * to a commit hash before it goes near `git log`.
+ */
+export async function measurePush($, risk, cwd) {
+  const git = (...args) => $.process.run(["git", ...args], { cwd, timeoutMs: 15000 });
+  const positional = [];
+  const wide = [];
+  let options = true;
+  for (let i = 0; i < risk.args.length; i += 1) {
+    const arg = risk.args[i];
+    if (options && arg === "--") {
+      options = false;
+    } else if (options && PUSH_VALUE_OPTIONS.has(arg)) {
+      i += 1;
+    } else if (options && arg.startsWith("-")) {
+      if (PUSH_WIDE.test(arg)) wide.push(arg);
+    } else {
+      positional.push(arg);
+    }
+  }
   const remote = positional[0] ?? "origin";
-  // A refspec is src:dst. With no colon, the local branch of the same name is pushed.
-  const spec = (positional[1] ?? "").replace(/^\+/, "");
-  let [source, branch] = spec.includes(":") ? spec.split(":") : [spec, spec];
-  branch = (branch ?? "").replace(/^refs\/heads\//, "");
-  if (!branch) {
-    const head = await $.process.run(["git", "rev-parse", "--abbrev-ref", "HEAD"], { cwd, timeoutMs: 10000 });
-    branch = head.stdout.trim();
-    source = "HEAD";
-  } else if (branch === "HEAD") {
-    // `git push origin HEAD` pushes the current branch to its namesake.
-    const head = await $.process.run(["git", "rev-parse", "--abbrev-ref", "HEAD"], { cwd, timeoutMs: 10000 });
-    branch = head.stdout.trim();
-    source = "HEAD";
+  if (wide.length > 0) {
+    return { summary: `force-push to ${remote} with ${wide.join(" ")}`, lines: [], note: `With ${wide.join(" ")}, the push can change or delete several branches. I can't tell which commits it would drop.` };
   }
-  source = source || "HEAD";
-  const ref = `${remote}/${branch}`;
-  const known = await $.process.run(["git", "rev-parse", "--verify", "--quiet", ref], { cwd, timeoutMs: 10000 });
-  if (known.exitCode !== 0) {
-    return { summary: `force-push to ${ref}`, lines: [], note: `No local copy of ${ref}, so I can't tell which commits the push would drop. Run git fetch first.` };
+
+  const specs = positional.length > 1 ? positional.slice(1) : [""];
+  const refs = [];
+  const lines = [];
+  const unknown = [];
+  for (const spec of specs) {
+    const { ref, dropped, problem } = await measureRefspec(git, remote, spec);
+    refs.push(ref);
+    if (problem) {
+      unknown.push(problem);
+    } else {
+      lines.push(...dropped.map((l) => (specs.length > 1 ? `${ref}: ${l}` : l)));
+    }
   }
-  const log = await $.process.run(["git", "log", "--oneline", "--no-decorate", `${source}..${ref}`], { cwd, timeoutMs: 15000 });
-  const dropped = log.stdout.split("\n").filter((l) => l !== "");
+  const target = refs.join(", ");
+  const count = `${lines.length} ${lines.length === 1 ? "commit" : "commits"}`;
+  let summary = `force-push to ${target}`;
+  if (lines.length > 0) {
+    summary += `: drops ${unknown.length > 0 ? "at least " : ""}${count}`;
+  } else if (unknown.length === 0) {
+    summary += ": drops no commits";
+  }
   return {
-    summary: dropped.length === 0 ? `force-push to ${ref}: drops no commits` : `force-push to ${ref}: drops ${dropped.length} ${dropped.length === 1 ? "commit" : "commits"}`,
-    lines: dropped.slice(0, LIST_MAX),
-    more: Math.max(0, dropped.length - LIST_MAX),
-    note: `Commits on ${ref} that ${source} doesn't have, as of the last fetch.`,
+    summary,
+    lines: lines.slice(0, LIST_MAX),
+    more: Math.max(0, lines.length - LIST_MAX),
+    note: unknown.length > 0 ? unknown.join(" ") : `Commits on ${target} that the pushed ${specs.length > 1 ? "refs don't" : "ref doesn't"} have, as of the last fetch.`,
   };
+}
+
+/** One refspec's target, with the commits it drops or the reason they can't be listed. */
+async function measureRefspec(git, remote, text) {
+  // A refspec is src:dst. With no colon, the local branch of the same name is pushed.
+  const spec = text.replace(/^\+/, "");
+  const colon = spec.indexOf(":");
+  let source = colon < 0 ? spec : spec.slice(0, colon);
+  let branch = (colon < 0 ? spec : spec.slice(colon + 1)).replace(/^refs\/heads\//, "");
+  if (colon >= 0 && branch === "") {
+    return { ref: `${remote} (${text})`, problem: `I can't tell which branches ${text} pushes.` };
+  }
+  if (colon === 0) {
+    return { ref: `${remote}/${branch}`, problem: `This deletes ${branch} on ${remote}.` };
+  }
+  if (branch === "" || branch === "HEAD") {
+    // `git push origin HEAD` pushes the current branch to its namesake.
+    branch = (await git("rev-parse", "--abbrev-ref", "HEAD")).stdout.trim();
+    source = source || "HEAD";
+  }
+  const ref = `${remote}/${branch}`;
+  const known = await resolveCommit(git, `refs/remotes/${ref}`);
+  if (known === null) {
+    return { ref, problem: `No local copy of ${ref}, so I can't tell which commits the push would drop. Run git fetch first.` };
+  }
+  const pushed = await resolveCommit(git, source);
+  if (pushed === null) {
+    return { ref, problem: `I couldn't find ${source}, so I can't tell which commits the push to ${ref} would drop.` };
+  }
+  const log = await git("log", "--oneline", "--no-decorate", `${pushed}..${known}`);
+  if (log.exitCode !== 0) {
+    return { ref, problem: `git log failed, so I can't tell which commits the push to ${ref} would drop.` };
+  }
+  return { ref, dropped: log.stdout.split("\n").filter((l) => l !== "") };
+}
+
+/** The commit hash a name stands for, or null. A name can't be read as an option. */
+async function resolveCommit(git, name) {
+  if (name === "" || name.startsWith("-")) {
+    return null;
+  }
+  const run = await git("rev-parse", "--verify", "--quiet", `${name}^{commit}`);
+  const hash = run.stdout.trim();
+  return run.exitCode === 0 && /^[0-9a-f]{40,64}$/.test(hash) ? hash : null;
 }
 
 const MIGRATION_LISTERS = {

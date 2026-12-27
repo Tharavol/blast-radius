@@ -1,0 +1,12 @@
+{
+  "name": "tharavol-blast-radius",
+  "owner": { "name": "Tharavol" },
+  "metadata": { "description": "An unofficial modified version of Anthropic's Blast Radius mod for Claude Code." },
+  "plugins": [
+    {
+      "name": "blast-radius",
+      "source": "./",
+      "description": "Holds risky shell commands and shows what they would change, with Proceed and Cancel buttons. Works on Windows."
+    }
+  ]
+}
