@@ -4,17 +4,20 @@ A Claude Code mod that holds a risky shell command and shows you what it would c
 
 ## What this shows
 
-When Claude calls Bash with one of the commands below, Blast Radius stops the call, works out what the command would touch, and opens a pane with two buttons: **Proceed** runs the command, **Cancel** refuses it. Claude sees the refusal and the reason.
+When Claude calls Bash or PowerShell with one of the commands below, Blast Radius stops the call, works out what the command would touch, and opens a pane with two buttons: **Proceed** runs the command, **Cancel** refuses it. Claude sees the refusal and the reason.
 
 | Command | What the pane shows |
 |---|---|
 | `rm -r`, `rm -f`, `rm -rf` | The files it would delete, with the count and total size. Globs and `~` are expanded. |
+| `Remove-Item -Recurse` or `-Force`, and its aliases (PowerShell) | The same, measured with PowerShell. Items outside the file system, such as registry keys, are listed by name. |
 | `git reset --hard` | The files with uncommitted changes, from `git status --porcelain`, and `git diff --shortstat`. |
 | `git checkout -- .`, `git restore .` | The files with unstaged changes. |
 | `git clean` | The untracked paths it would remove, from `git clean -n` with the same flags. |
 | `git push --force` (also `-f`, `--force-with-lease`, `+ref`) | The commits on the remote branch that your HEAD doesn't have, which the push would drop. |
 | `manage.py migrate`, `db:migrate`, `alembic upgrade`, `prisma migrate` | The pending migrations, from the tool's own status command. |
 | any other `migrate` | A note that it can't list the pending migrations for that tool. |
+
+The `git` and database rows apply in both shells. If a path is a variable, or comes from a pipeline, the pane says it can't determine what would change instead of guessing.
 
 Every other command runs as normal. If the command line moves first, with `cd dir &&`, `pushd`/`popd` or `git -C dir`, Blast Radius measures in that folder. A `cd` inside `( ... )` only applies inside the parentheses, as in the shell.
 
@@ -61,12 +64,16 @@ The second try, after Proceed:
   - An independent review before release found two problems in the measuring step, both fixed. A file named like a `find` action (for example `-delete`) that a glob matched could be read as an action while measuring, so relative paths now go to `find` with `./` in front. And a `cd` earlier on the command line was ignored, so the wrong folder was measured; the mod now follows `cd` and `git -C`. The same review led to smaller fixes: overlapping holds are queued, and the buttons always answer the command shown; an error while holding refuses the command; `git clean -e`, `src:dst` and `HEAD` force pushes are measured correctly; and sizes use `du -k`, which works on macOS as well as Linux.
   - Tested in Claude Code, before those fixes: `rm -rf build` was held for more than 30 seconds, Cancel kept the files and Proceed deleted them; `git reset --hard` listed the two changed files and Cancel kept them; `git clean -fdx` was held. Force pushes and migrations were checked against the command classifier only, not run. The fixes are covered by tests of the classifier, the measuring step and the hold queue, run with Node against a stand-in for Claude Code; they haven't been re-run in a live session.
 
+  - On Windows, every hold ended in an error: `sleep` usually isn't on the `PATH`, `bash` can be the WSL launcher (which reported existing files as missing), and Git Bash's `/c/dir` paths can't be used as a working folder. The mod now takes `bash` and `sleep` from Git for Windows, uses `C:/dir` paths, and includes the reason when it refuses a command because of an error.
+  - PowerShell commands are read with PowerShell's own parser, so text inside a string isn't mistaken for a command.
+  - Bash commands were split without regard to quotes, so writing a file or a commit message that mentioned `migrate` or `rm -rf` was held. Quoted text and heredocs are now treated as data, unless something on the line runs text, such as `bash`, `ssh` or `eval`.
+
 ## Run it
 
 **Requirements:**
 
 - Claude Code 2.1.287 or later, where mods load by default. The mod was built and tested on 2.1.280, and `claude plugin validate` passes on 2.1.285.
-- `bash`, `git`, `find` and `du` on your `PATH`. For migrations, the project's own tool (for example `python3 manage.py showmigrations`).
+- `bash`, `git`, `find` and `du` on your `PATH`. On Windows, Git for Windows with `git` on the `PATH`; the rest are found from there. For PowerShell commands, `pwsh` or Windows PowerShell. For migrations, the project's own tool (for example `python3 manage.py showmigrations`).
 - For the side pane, a terminal about 144 columns wide or more. Narrower terminals get the band above the prompt.
 
 No environment variables or configuration.
@@ -112,16 +119,17 @@ No environment variables or configuration.
 
 ## Notes / limitations
 
-- It reads the command text. It doesn't parse shell fully: `$(...)`, aliases, `eval`, `bash -c "..."`, `xargs rm`, `find -delete`, scripts that call `rm`, and wrappers such as `timeout 5 rm`, `doas rm`, `time -p rm` or `env -i rm` aren't caught.
+- It reads the command text. It doesn't parse shell fully: aliases, `trap` commands, `xargs rm`, `find -delete`, scripts that call `rm` (including one written earlier on the same line), and wrappers such as `timeout 5 rm`, `doas rm`, `time -p rm` or `env -i rm` aren't caught.
 - Only the first risky part of a command line is measured, and the pane shows the command on one line, cut off if it's long. Proceed runs the whole line as written.
 - It follows `cd`, `pushd`, `popd` and `git -C` on the same line. `cd -`, and a folder that doesn't exist, can't be measured; the pane says so and still holds the command. Otherwise it starts from the session's working folder.
 - In a narrow terminal the report is drawn in the band above the prompt, which only one mod can use at a time. If another mod that draws there (such as Replay Theater or Token Weather in this folder) takes the band, the Proceed and Cancel buttons may not show, and the command is refused after 10 minutes. Use a wider terminal, or turn the other mod off, when you rely on Blast Radius.
 - One command is held at a time. A second risky call, from a subagent for example, waits until the first is answered.
-- It only watches the Bash tool. File edits and other tools aren't held.
+- In PowerShell, `cmd /c`, a nested `powershell -Command`, .NET calls such as `[IO.Directory]::Delete()`, and `Clear-Content` aren't caught. Checking a command that names a watched word starts PowerShell, which adds a fraction of a second.
+- It only watches the Bash and PowerShell tools. File edits and other tools aren't held.
 - The `rm` count is approximate: a path matched twice is counted twice, and a file name with a line break is not counted. The list shows the first 10 files. Counts come from `find` and sizes from `du -k`, so a size is the space on disk, to the nearest kilobyte. A very large tree can take a few seconds to measure.
 - The force-push list uses your last fetch of the remote branch. Without one, it can't list the dropped commits, and it says so. When the push names no remote, it assumes `origin`.
 - To list pending migrations, it runs the tool's own status command (for example `python3 manage.py showmigrations`), which loads your project's code before you choose Proceed or Cancel. If that fails, the pane says it couldn't list them.
-- A few harmless commands are held too, such as a commit whose message contains `; rm -rf`.
+- A few harmless commands are held too, such as a commit whose message contains `; rm -rf` when `bash` is also run on that line.
 - It checks one command at a time. It holds a call, but it doesn't sandbox it: after you press Proceed, the command runs as written.
 - This is a safety net, not a permission system. Use [permission rules](https://code.claude.com/docs/en/settings) for a hard block.
 
